@@ -54,3 +54,41 @@ class UserProfile(AbstractUser):
     def __str__(self):
         # Show username or any other identifying field
         return self.username
+
+
+class EmailVerification(models.Model):
+    """
+    Model to store email verification tokens for users.
+    """
+    user = models.ForeignKey(get_user_model(), on_delete=models.CASCADE, related_name="email_verifications")
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    is_used = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.expires_at:
+            # Token expires in 24 hours
+            self.expires_at = timezone.now() + timezone.timedelta(hours=24)
+        super().save(*args, **kwargs)
+
+    @property
+    def is_expired(self):
+        """Check if the verification token has expired"""
+        return timezone.now() > self.expires_at
+
+    @property
+    def is_valid(self):
+        """Check if the token is valid (not used and not expired)"""
+        return not self.is_used and not self.is_expired
+
+    def mark_as_used(self):
+        """Mark the token as used"""
+        self.is_used = True
+        self.save(update_fields=['is_used'])
+
+    def __str__(self):
+        return f"Email verification for {self.user.email} - {'Used' if self.is_used else 'Pending'}"
