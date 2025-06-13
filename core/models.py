@@ -92,3 +92,34 @@ class EmailVerification(models.Model):
 
     def __str__(self):
         return f"Email verification for {self.user.email} - {'Used' if self.is_used else 'Pending'}"
+
+
+class UsageTracker(models.Model):
+    """
+    Tracks how many times a user performs a specific action each day.
+    E.g., how many receipts they have uploaded, how many chatbot queries, etc.
+    """
+
+    RECEIPT_UPLOAD = 'receipt_upload'
+    CHATBOT_USE = 'chatbot_use'
+    REPORT_DOWNLOAD = 'report_upload'
+    # add more usage "types" as needed
+
+    USAGE_CHOICES = [
+        (RECEIPT_UPLOAD, 'Receipt Upload'),
+        (CHATBOT_USE, 'Chatbot Use'),
+        (REPORT_DOWNLOAD, 'Report Download'),
+        # etc.
+    ]
+
+    user = models.ForeignKey(get_user_model(), on_delete=models.CASCADE, related_name="trackers")
+    usage_type = models.CharField(max_length=50, choices=USAGE_CHOICES)
+    date = models.DateField(default=datetime.date.today)
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = ('user', 'usage_type', 'date')
+
+    def __str__(self):
+        return (f"{self.user.username} - {self.usage_type} "
+                f"on {self.date}: {self.count}")
