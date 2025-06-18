@@ -24,3 +24,27 @@ class UserSignupSerializer(serializers.ModelSerializer):
         user.set_password(pwd)
         user.save()
         return user
+
+
+class SquirllIDSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserProfile
+        fields = ["squirll_id"]
+
+    def validate_squirll_id(self, value: str):
+        value = value.lower()
+        # Accept either "alice" or "alice@squirll.com"
+        local = value.split("@")[0]
+        return f"{local}@squirll.com"
+
+    def update(self, instance, validated_data):
+        if instance.squirll_id:
+            raise serializers.ValidationError("squirll_id was already set.")
+        instance.squirll_id = validated_data["squirll_id"]
+        instance.save(update_fields=["squirll_id"])
+        return instance
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, min_length=8)
