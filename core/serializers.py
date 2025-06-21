@@ -48,3 +48,30 @@ class SquirllIDSerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True, min_length=8)
+
+
+class SetPhoneSerializer(serializers.Serializer):
+    phone_number = serializers.CharField(max_length=20)
+
+    def validate_phone_number(self, value: str) -> str:
+        raw = value.strip()
+
+        # ── 1) Format check ────────────────────────────────────────────────────
+        if not PHONE_PATTERN.match(raw):
+            raise serializers.ValidationError(
+                "Enter a valid phone number like +14165551234."
+            )
+
+        # normalise → strip the leading "+"; keep only digits
+        normalised = raw.lstrip("+")
+
+        # ── 2) Current user must NOT already have a number ────────────────────
+        user = self.context["request"].user
+        if user.phone_number:
+            raise serializers.ValidationError("You already have a phone number on file.")
+
+        # ── 3) Uniqueness across all users ────────────────────────────────────
+        if UserProfile.objects.filter(phone_number=normalised).exists():
+            raise serializers.ValidationError("This phone number is already in use.")
+
+        return normalised            # **digits-only**, ready for DB/storage
