@@ -24,7 +24,7 @@ class UserSignupSerializer(serializers.ModelSerializer):
         user.set_password(pwd)
         user.save()
         return user
-
+    
 
 class SquirllIDSerializer(serializers.ModelSerializer):
     class Meta:
@@ -75,3 +75,59 @@ class SetPhoneSerializer(serializers.Serializer):
             raise serializers.ValidationError("This phone number is already in use.")
 
         return normalised            # **digits-only**, ready for DB/storage
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    """
+    Serializer for requesting password reset via email.
+    """
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return value.lower()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """
+    Serializer for confirming password reset with new password.
+    """
+    token = serializers.UUIDField()
+    new_password = serializers.CharField(write_only=True, min_length=8)
+    confirm_password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_new_password(self, value):
+        """
+        Validate password strength according to Squirll requirements:
+        - 8+ characters
+        - At least 1 number
+        - At least 1 symbol
+        """
+        if len(value) < 8:
+            raise serializers.ValidationError("Password must be at least 8 characters long.")
+        
+        if not re.search(r'\d', value):
+            raise serializers.ValidationError("Password must contain at least one number.")
+        
+        if not re.search(r'[!@#$%^&*(),.?":{}|<>]', value):
+            raise serializers.ValidationError("Password must contain at least one symbol.")
+        
+        return value
+
+    def validate(self, attrs):
+        """
+        Validate that the two password fields match.
+        """
+        new_password = attrs.get('new_password')
+        confirm_password = attrs.get('confirm_password')
+
+        if new_password != confirm_password:
+            raise serializers.ValidationError("Password confirmation doesn't match.")
+
+        # Use Django's password validation as well
+        try:
+            validate_password(new_password)
+        except Exception as e:
+            raise serializers.ValidationError({"new_password": list(e.messages)})
+
+        return attrs
+    
