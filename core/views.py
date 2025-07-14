@@ -115,3 +115,85 @@ def verify_email(request, token):
             'error_type': 'general',
         }, status=500)
 
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def resend_verification_email_view(request):
+    """
+    Resend verification email to the authenticated user.
+    POST /api/auth/resend-verification-email/
+    """
+    user = request.user
+    
+    try:
+        email_sent = resend_verification_email(user, request)
+        
+        if email_sent:
+            return Response({
+                "status": "success",
+                "message": "Verification email sent successfully. Please check your inbox.",
+            }, status=status.HTTP_200_OK)
+        else:
+            return Response({
+                "status": "error",
+                "message": "Failed to send verification email. Please try again later.",
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
+    except EmailVerificationError as e:
+        return Response({
+            "status": "error",
+            "message": str(e),
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except Exception as e:
+        logger.error(f"Unexpected error during email resend: {str(e)}")
+        return Response({
+            "status": "error",
+            "message": "An error occurred while sending the verification email. Please try again.",
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def email_verification_status(request):
+    """
+    Get the current email verification status for the authenticated user.
+    GET /api/auth/email-verification-status/
+    """
+    user = request.user
+    
+    return Response({
+        "is_email_verified": user.is_email_verified,
+        "email": user.email,
+        "email_verified_at": user.email_verified_at,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+def login(request):
+    """
+    POST /api/auth/login/
+    Body: {"email": "...", "password": "..."}
+    Returns: {"access": "...", "refresh": "..."}
+    """
+    ser = LoginSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    email = ser.validated_data["email"].lower()
+    password = ser.validated_data["password"]
+
+    # Because we saved username=email during sign-up, we can authenticate via username.
+    user = authenticate(request, username=email, password=password)
+    if user is None:
+        return Response(
+            {"detail": "Invalid email or password."},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    refresh = RefreshToken.for_user(user)
+    return Response(
+        {"access": str(refresh.access_token), "refresh": str(refresh)},
+        status=status.HTTP_200_OK
+    )
+
