@@ -197,3 +197,81 @@ def login(request):
         status=status.HTTP_200_OK
     )
 
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def set_phone(request):
+    serializer = SetPhoneSerializer(data=request.data, context={"request": request})
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    phone_number = serializer.validated_data["phone_number"]
+    user = request.user
+
+    try:
+        send_phone_verification_otp(user, phone_number)
+        return Response(
+            {"status": "success", "message": "OTP sent successfully."},
+            status=status.HTTP_200_OK,
+        )
+    except OTPGenerationError as e:
+        # Log the error e if you have logging configured
+        return Response(
+            {"status": "error", "message": str(e)}, # Or a more generic server error message
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR, # Or BAD_REQUEST if client can fix
+        )
+    except Exception as e: # Catch any other unexpected errors
+        # Log the error e
+        return Response(
+            {"status": "error", "message": "An unexpected error occurred while sending OTP."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def auth_set_phone(request):
+    otp_code = request.data.get("otp_code")
+    if not otp_code:
+        return Response(
+            {"otp_code": ["This field is required."]},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user = request.user
+
+    try:
+        verify_and_set_phone(user, otp_code)
+        return Response(
+            {"status": "success", "message": "Phone number verified and added."},
+            status=status.HTTP_200_OK,
+        )
+    except InvalidOTPError as e:
+        return Response({"detail": str(e)}, status=status.HTTP_401_UNAUTHORIZED)
+    except OTPExpiredError as e:
+        return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except serializers.ValidationError as e: # Catch validation error from service (e.g. uniqueness)
+        return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+    except PhoneAuthError as e: # Catch other specific auth errors
+        return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e: # Catch any other unexpected errors
+        # Log the error e
+        return Response(
+            {"status": "error", "message": "An unexpected error occurred during phone verification."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
+
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def set_squirll_id(request):
+    ser = SquirllIDSerializer(instance=request.user, data=request.data, partial=True)
+    if not ser.is_valid():
+        return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
+    ser.save()
+    return Response(
+        {"status": "success", "message": "Squirll id saved successfully."},
+        status=status.HTTP_200_OK,
+    )
+
