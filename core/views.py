@@ -275,3 +275,68 @@ def set_squirll_id(request):
         status=status.HTTP_200_OK,
     )
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def userprofile(request):
+    """
+    Return info for the currently authenticated user 
+    (which is now an instance of `core.UserProfile`).
+    """
+    user = request.user 
+
+    data = {
+        "squirll_id": user.squirll_id,
+        "email": user.email,
+        "phone_number": user.phone_number,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "user_id": user.id,
+    }
+
+    return Response({"status": "success", "user": data}, status=200)
+
+
+# Test DB Connection Endpoint
+@api_view(["GET"])
+def test_db_connection(request):
+    try:
+        # Attempt a simple query
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        return JsonResponse({"status": "success", "message": "Database is connected!"})
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)})
+
+#QR Code Endpoint
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def generate_user_qr_view(request):
+    """
+    Generates and returns a QR code image (PNG) for the authenticated user's
+    username@squirll.com. 
+    """
+    # We assume the 'username' is the user's username field
+    # and you want to combine it with "@squirll.com"
+    user_email = f"{request.user.username}@squirll.com"
+    
+    # Create the QR code
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=10,
+        border=4
+    )
+    qr.add_data(user_email)
+    qr.make(fit=True)
+ 
+    # Convert to image
+    img = qr.make_image(fill_color="black", back_color="white")
+ 
+    # Save image to an in-memory buffer
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    buffer.seek(0)
+ 
+    # Return as an HTTP response with PNG image data
+    return HttpResponse(buffer, content_type="image/png")
+
