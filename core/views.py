@@ -340,3 +340,94 @@ def generate_user_qr_view(request):
     # Return as an HTTP response with PNG image data
     return HttpResponse(buffer, content_type="image/png")
 
+
+class OAuthRateThrottle(AnonRateThrottle):
+    """Custom throttle class for OAuth endpoints"""
+    scope = 'oauth'
+
+@api_view(["POST"])
+@throttle_classes([OAuthRateThrottle])
+def google_login(request):
+    """
+    Exchange a Google ID-token for JWT access and refresh tokens.
+    
+    Body: {"id_token": "..."}
+    Returns: {"access": "...", "refresh": "...", "new_user": boolean}
+    """
+    
+    # Log the attempt with user agent for debugging
+    user_agent = request.META.get('HTTP_USER_AGENT', 'Unknown')
+    client_ip = request.META.get('REMOTE_ADDR', 'Unknown')
+    logger.info(f"Google OAuth login attempt from {client_ip} - {user_agent}")
+    
+    # Basic input validation
+    token = request.data.get("id_token")
+    if not token:
+        logger.warning("Google OAuth: Missing id_token in request")
+        return Response(
+            {"detail": "id_token is required"}, 
+            status=status.HTTP_400_BAD_REQUEST
+        )
+    # Basic token validation
+    if not isinstance(token, str) or len(token) > 2048:  # Google tokens are ~1000 chars
+        return Response({"detail": "Invalid token format"}, status=400)
+
+    # Verify the Google ID token
+    payload, error = verify_google_id_token(token)
+    if error:
+        logger.warning(f"Google OAuth verification failed: {error}")
+        return Response(
+            {"detail": error}, 
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    # Extract user information from the verified payload
+    email = payload["email"].lower()
+    first = payload.get("given_name", "")
+    last  = payload.get("family_name", "")
+
+    try:
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={
+                "username": email,
+                "first_name": first,
+                "last_name": last,
+                "subscription_type": User.FREE,
+            },
+        )
+        new_user = False
+        if created:
+            user.set_unusable_password()
+            user.save() 
+            new_user = True
+            logger.info(f"Google OAuth: Created new user account for {email}")
+        else:
+            # Update user info if they already exist (in case name changed)
+            if user.first_name != first or user.last_name != last:
+                user.first_name = first
+                user.last_name = last
+                user.save(update_fields=["first_name", "last_name"])
+                logger.info(f"Google OAuth: Updated user info for {email}")
+            
+            logger.info(f"Google OAuth: Existing user login for {email}")
+
+        refresh = RefreshToken.for_user(user)
+        logger.info(f"Google OAuth: Successful login for {email}")
+        
+        return Response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "new_user": new_user,
+            },
+            status=status.HTTP_200_OK,
+        )
+        
+    except Exception as e:
+        logger.error(f"Google OAuth: Unexpected error during user creation/login for {email}: {str(e)}")
+        return Response(
+            {"detail": "An error occurred during authentication. Please try again."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
