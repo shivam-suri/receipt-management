@@ -431,3 +431,130 @@ def google_login(request):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
+
+@api_view(["POST"])
+@throttle_classes([OAuthRateThrottle])
+def apple_login(request):
+    """
+    Exchange an Apple ID-token for JWT access and refresh tokens.
+    
+    Body: {"id_token": "..."}
+    Returns: {"access": "...", "refresh": "...", "new_user": boolean}
+    """
+    
+    # Log the attempt with user agent for debugging
+    user_agent = request.META.get('HTTP_USER_AGENT', 'Unknown')
+    client_ip = request.META.get('REMOTE_ADDR', 'Unknown')
+    logger.info(f"Apple OAuth login attempt from {client_ip} - {user_agent}")
+    
+    # Basic input validation
+    token = request.data.get("id_token")
+    if not token:
+        logger.warning("Apple OAuth: Missing id_token in request")
+        return Response(
+            {"detail": "id_token is required"}, 
+            status=status.HTTP_400_BAD_REQUEST
+        )
+    
+    # Basic token validation
+    if not isinstance(token, str) or len(token) > 4096:  # Apple tokens can be larger than Google
+        logger.warning("Apple OAuth: Invalid token format")
+        return Response(
+            {"detail": "Invalid token format"}, 
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # Verify the Apple ID token
+    payload, error = verify_apple_id_token(token)
+    if error:
+        logger.warning(f"Apple OAuth verification failed: {error}")
+        return Response(
+            {"detail": error}, 
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    # Extract user information from the verified payload
+    email = payload["email"].lower()
+    
+    # Apple can provide names in different formats
+    first_name = ""
+    last_name = ""
+    
+    # Check for direct name fields (common on first login)
+    if "given_name" in payload:
+        first_name = payload["given_name"]
+    if "family_name" in payload:
+        last_name = payload["family_name"]
+    
+    # Check for nested name object (alternative format)
+    if "name" in payload and isinstance(payload["name"], dict):
+        name_obj = payload["name"]
+        if "firstName" in name_obj:
+            first_name = name_obj["firstName"]
+        if "lastName" in name_obj:
+            last_name = name_obj["lastName"]
+
+    try:
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={
+                "username": email,
+                "first_name": first_name,
+                "last_name": last_name,
+                "subscription_type": User.FREE,
+            },
+        )
+        
+        new_user = False
+        if created:
+            # For new users, set up all fields and save once
+            user.set_unusable_password()
+            user.is_email_verified = True  # Apple emails are always verified
+            user.email_verified_at = timezone.now()
+            user.save(update_fields=['password', 'is_email_verified', 'email_verified_at'])
+            new_user = True
+            logger.info(f"Apple OAuth: Created new user account for {email}")
+        else:
+            # Update existing user info - combine all updates into single save
+            updated_fields = []
+            
+            # Update name fields if we have new data
+            if first_name and user.first_name != first_name:
+                user.first_name = first_name
+                updated_fields.append("first_name")
+            if last_name and user.last_name != last_name:
+                user.last_name = last_name
+                updated_fields.append("last_name")
+            
+            # Mark email as verified if it wasn't already (Apple emails are always verified)
+            if not user.is_email_verified:
+                user.is_email_verified = True
+                user.email_verified_at = timezone.now()
+                updated_fields.extend(["is_email_verified", "email_verified_at"])
+            
+            # Save all updates in a single database operation
+            if updated_fields:
+                user.save(update_fields=updated_fields)
+                logger.info(f"Apple OAuth: Updated user info for {email}")
+            
+            logger.info(f"Apple OAuth: Existing user login for {email}")
+
+        refresh = RefreshToken.for_user(user)
+        logger.info(f"Apple OAuth: Successful login for {email}")
+        
+        return Response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "new_user": new_user,
+            },
+            status=status.HTTP_200_OK,
+        )
+        
+    except Exception as e:
+        logger.error(f"Apple OAuth: Unexpected error during user creation/login for {email}: {str(e)}")
+        return Response(
+            {"detail": "An error occurred during authentication. Please try again."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
