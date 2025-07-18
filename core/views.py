@@ -558,3 +558,130 @@ def apple_login(request):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
+
+@api_view(["POST"])
+def password_reset_request(request):
+    """
+    Request password reset by email.
+    POST /api/auth/password-reset/
+    Body: {"email": "user@example.com"}
+    """
+    serializer = PasswordResetRequestSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    email = serializer.validated_data["email"]
+    
+    try:
+        # Always return success to prevent email enumeration
+        send_password_reset_email(email, request)
+        
+        return Response({
+            "status": "success",
+            "message": "If an account with that email exists, a password reset link has been sent."
+        }, status=status.HTTP_200_OK)
+        
+    except UserNotFoundError:
+        # Still return success to prevent email enumeration
+        return Response({
+            "status": "success", 
+            "message": "If an account with that email exists, a password reset link has been sent."
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        logger.error(f"Password reset request error: {str(e)}")
+        return Response({
+            "status": "error",
+            "message": "An error occurred while processing your request. Please try again."
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["GET"])
+def password_reset_verify(request, token):
+    """
+    Verify password reset token (check if it's valid without using it).
+    GET /api/auth/password-reset/verify/<token>/
+    """
+    try:
+        reset_token = verify_password_reset_token(token)
+        return Response({
+            "status": "success",
+            "message": "Password reset token is valid.",
+            "email": reset_token.user.email,
+        }, status=status.HTTP_200_OK)
+        
+    except PasswordResetTokenNotFoundError:
+        return Response({
+            "status": "error",
+            "message": "Invalid password reset link. Please request a new one.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except PasswordResetTokenExpiredError:
+        return Response({
+            "status": "error",
+            "message": "This password reset link has expired. Please request a new one.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except PasswordResetTokenAlreadyUsedError:
+        return Response({
+            "status": "error",
+            "message": "This password reset link has already been used. Please request a new one if needed.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except Exception as e:
+        logger.error(f"Password reset verification error: {str(e)}")
+        return Response({
+            "status": "error",
+            "message": "An error occurred while verifying the reset link.",
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+def password_reset_confirm(request, token):
+    """
+    Confirm password reset with new password.
+    POST /api/auth/password-reset/confirm/<token>/
+    Body: {"new_password": "...", "confirm_password": "..."}
+    """
+    # Add token to request data for validation
+    data = request.data.copy()
+    data['token'] = token
+    
+    serializer = PasswordResetConfirmSerializer(data=data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    try:
+        new_password = serializer.validated_data["new_password"]
+        user = reset_user_password(token, new_password)
+        
+        return Response({
+            "status": "success",
+            "message": "Your password has been reset successfully. You can now log in with your new password.",
+            "email": user.email,
+        }, status=status.HTTP_200_OK)
+        
+    except PasswordResetTokenNotFoundError:
+        return Response({
+            "status": "error",
+            "message": "Invalid password reset link. Please request a new one.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except PasswordResetTokenExpiredError:
+        return Response({
+            "status": "error",
+            "message": "This password reset link has expired. Please request a new one.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except PasswordResetTokenAlreadyUsedError:
+        return Response({
+            "status": "error",
+            "message": "This password reset link has already been used. Please request a new one if needed.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+        
+    except Exception as e:
+        logger.error(f"Password reset confirmation error: {str(e)}")
+        return Response({
+            "status": "error",
+            "message": "An error occurred while resetting your password. Please try again.",
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
